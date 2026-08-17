@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>思维画布</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  body {
+    background: #1a1d23;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    color: #e4e6eb;
+    user-select: none;
+  }
+
+  #canvas-container {
+    position: relative;
+    width: 100%;
+    height: 100vh;
+    overflow: hidden;
+    background-color: #1a1d23;
+    background-image: radial-gradient(circle, #2a2e36 1px, transparent 1px);
+    background-size: 24px 24px;
+    cursor: default;
+  }
+
+  #svg-layer {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  #node-layer {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  .node {
+    position: absolute;
+    min-width: 80px;
+    min-height: 40px;
+    background: linear-gradient(145deg, #2c313a, #252931);
+    border: 1px solid #3a3f4a;
+    border-radius: 10px;
+    padding: 12px 16px;
+    color: #e4e6eb;
+    font-size: 14px;
+    line-height: 1.5;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04);
+    cursor: move;
+    pointer-events: auto;
+    transition: border-color 0.15s, box-shadow 0.15s;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
+  }
+  .node:hover { border-color: #4a5160; }
+  .node.selected {
+    border-color: #5b9dff;
+    box-shadow: 0 0 0 1px #5b9dff, 0 6px 20px rgba(91,157,255,0.25), inset 0 1px 0 rgba(255,255,255,0.06);
+  }
+  .node[contenteditable="true"] {
+    cursor: text;
+    user-select: text;
+    outline: none;
+    background: linear-gradient(145deg, #323843, #2a2e38);
+  }
+  .node.linking { border-color: #5b9dff; }
+  .node.drop-target {
+    border-color: #6ee7a8;
+    box-shadow: 0 0 0 1px #6ee7a8, 0 6px 20px rgba(110,231,168,0.25);
+  }
+
+  /* 8 个调整尺寸把手 */
+  .resize-handle {
+    position: absolute;
+    width: 8px; height: 8px;
+    background: #5b9dff;
+    border: 1.5px solid #1a1d23;
+    border-radius: 50%;
+    z-index: 10;
+    pointer-events: auto;
+  }
+  .rh-nw { top: -5px; left: -5px; cursor: nwse-resize; }
+  .rh-n  { top: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+  .rh-ne { top: -5px; right: -5px; cursor: nesw-resize; }
+  .rh-e  { top: 50%; right: -5px; transform: translateY(-50%); cursor: ew-resize; }
+  .rh-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+  .rh-s  { bottom: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+  .rh-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+  .rh-w  { top: 50%; left: -5px; transform: translateY(-50%); cursor: ew-resize; }
+
+  #toolbar {
+    position: fixed;
+    top: 16px; left: 50%;
+    transform: translateX(-50%);
+    background: rgba(40,44,52,0.92);
+    backdrop-filter: blur(10px);
+    border: 1px solid #3a3f4a;
+    border-radius: 999px;
+    padding: 8px 14px;
+    font-size: 12px;
+    color: #a8aebb;
+    z-index: 100;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  #toolbar kbd {
+    background: #1a1d23;
+    border: 1px solid #3a3f4a;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-family: ui-monospace, monospace;
+    color: #e4e6eb;
+    margin-right: 3px;
+  }
+  #toolbar .sep { color: #4a5160; }
+  #toolbar button {
+    background: #5b9dff;
+    border: none;
+    color: #fff;
+    font-size: 12px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-weight: 500;
+    transition: background 0.15s;
+  }
+  #toolbar button:hover { background: #4a8ce6; }
+  #toolbar button.secondary {
+    background: #3a3f4a;
+    color: #e4e6eb;
+  }
+  #toolbar button.secondary:hover { background: #4a5160; }
+
+  #hint {
+    position: fixed;
+    bottom: 16px; left: 50%;
+    transform: translateX(-50%);
+    color: #6b7280;
+    font-size: 12px;
+    z-index: 100;
+  }
+
+  #toast {
+    position: fixed;
+    top: 70px; left: 50%;
+    transform: translateX(-50%) translateY(-10px);
+    background: rgba(40,44,52,0.95);
+    border: 1px solid #3a3f4a;
+    color: #e4e6eb;
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 13px;
+    z-index: 200;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .edge-line {
+    fill: none;
+    stroke: #4a5160;
+    stroke-width: 2;
+    transition: stroke 0.15s;
+  }
+  .edge-line.temp {
+    stroke: #5b9dff;
+    stroke-dasharray: 5 4;
+  }
+
+  body.linking-mode, body.linking-mode * { cursor: crosshair !important; }
+</style>
+</head>
+<body>
+
+<div id="toolbar">
+  <span><kbd>Space</kbd>新建节点</span>
+  <span class="sep">|</span>
+  <span><kbd>双击</kbd>编辑</span>
+  <span class="sep">|</span>
+  <span><kbd>Del</kbd>删除</span>
+  <span class="sep">|</span>
+  <span>右键拖动 → 连线</span>
+  <span class="sep">|</span>
+  <button id="btn-save">保存</button>
+  <button id="btn-load" class="secondary">加载</button>
+  <button id="btn-clear" class="secondary">清空</button>
+  <input type="file" id="file-input" accept="application/json,.json" style="display:none">
+</div>
+
+<div id="canvas-container">
+  <svg id="svg-layer"></svg>
+  <div id="node-layer"></div>
+</div>
+
+<div id="hint">点击空白处取消选中  ·  拖动节点移动  ·  拖蓝色把手调尺寸  ·  右键按住向外拖出新节点</div>
+<div id="toast"></div>
+
+<script>
+(function(){
+  const container = document.getElementById('canvas-container');
+  const nodeLayer = document.getElementById('node-layer');
+  const svgLayer  = document.getElementById('svg-layer');
+  const toastEl   = document.getElementById('toast');
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  let nodes = [];
+  let edges = [];
+  let selectedNode = null;
+  let mousePos = {x: window.innerWidth/2, y: window.innerHeight/2};
+  let nodeIdSeq = 0;
+  let edgeIdSeq = 0;
+
+  // 鼠标位置追踪
+  container.addEventListener('mousemove', e => {
+    const rect = container.getBoundingClientRect();
+    mousePos.x = e.clientX - rect.left;
+    mousePos.y = e.clientY - rect.top;
+  });
+
+  // 禁用画布的右键菜单
+  container.addEventListener('contextmenu', e => e.preventDefault());
+
+  // ============ Toast 提示 ============
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  }
+
+  // ============ 节点 ============
+  function createNode(x, y, text='新节点', opts={}) {
+    const id = opts.id != null ? opts.id : ++nodeIdSeq;
+    if (id > nodeIdSeq) nodeIdSeq = id;
+
+    const el = document.createElement('div');
+    el.className = 'node';
+    el.dataset.id = id;
+    el.textContent = text;
+
+    const w = opts.w || 120;
+    const h = opts.h || 50;
+    const left = opts.absolute ? x : (x - w/2);
+    const top  = opts.absolute ? y : (y - h/2);
+
+    el.style.left = left + 'px';
+    el.style.top  = top + 'px';
+    el.style.width = w + 'px';
+    if (opts.h) el.style.height = h + 'px';
+    else el.style.minHeight = h + 'px';
+
+    nodeLayer.appendChild(el);
+    const node = {id, el, x: left, y: top, w, h, text};
+    nodes.push(node);
+    bindNodeEvents(node);
+    return node;
+  }
+
+  function bindNodeEvents(node) {
+    const el = node.el;
+
+    // 左键：选中 + 拖动
+    el.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      if (e.target !== el) return;
+      if (el.getAttribute('contenteditable') === 'true') return;
+      selectNode(node);
+      startDragNode(e, node);
+      e.stopPropagation();
+    });
+
+    // 右键：拖出连线
+    el.addEventListener('mousedown', e => {
+      if (e.button !== 2) return;
+      if (el.getAttribute('contenteditable') === 'true') return;
+      startLinkDrag(e, node);
+      e.stopPropagation();
+      e.preventDefault();
+    });
+
+    el.addEventListener('contextmenu', e => e.preventDefault());
+
+    // 双击编辑
+    el.addEventListener('dblclick', e => {
+      enterEditMode(node);
+      e.stopPropagation();
+    });
+  }
+
+  function selectNode(node) {
+    if (selectedNode === node) return;
+    if (selectedNode) {
+      selectedNode.el.classList.remove('selected');
+      removeHandles(selectedNode);
+    }
+    selectedNode = node;
+    if (node) {
+      node.el.classList.add('selected');
+      addHandles(node);
+    }
+  }
+
+  function clearSelection() {
+    if (selectedNode) {
+      selectedNode.el.classList.remove('selected');
+      removeHandles(selectedNode);
+      selectedNode = null;
+    }
+  }
+
+  // ============ 调整尺寸把手 ============
+  function addHandles(node) {
+    const dirs = ['nw','n','ne','e','se','s','sw','w'];
+    dirs.forEach(d => {
+      const h = document.createElement('div');
+      h.className = 'resize-handle rh-' + d;
+      node.el.appendChild(h);
+      h.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
+        startResize(e, node, d);
+        e.stopPropagation();
+        e.preventDefault();
+      });
+    });
+  }
+  function removeHandles(node) {
+    node.el.querySelectorAll('.resize-handle').forEach(h => h.remove());
+  }
+
+  // ============ 拖动节点 ============
+  function startDragNode(e, node) {
+    const rect = container.getBoundingClientRect();
+    const startX = e.clientX - rect.left;
+    const startY = e.clientY - rect.top;
+    const origX = node.x, origY = node.y;
+
+    function onMove(ev) {
+      const dx = (ev.clientX - rect.left) - startX;
+      const dy = (ev.clientY - rect.top)  - startY;
+      node.x = origX + dx;
+      node.y = origY + dy;
+      node.el.style.left = node.x + 'px';
+      node.el.style.top  = node.y + 'px';
+      updateEdgesOf(node);
+    }
+    function onUp() {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    }
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
+  // ============ 调整尺寸 ============
+  function startResize(e, node, dir) {
+    selectNode(node);
+    const rect = container.getBoundingClientRect();
+    const startMX = e.clientX - rect.left;
+    const startMY = e.clientY - rect.top;
+    const startX = node.x, startY = node.y;
+    const startW = node.el.offsetWidth;
+    const startH = node.el.offsetHeight;
+    const minW = 60, minH = 36;
+
+    function onMove(ev) {
+      const dx = (ev.clientX - rect.left) - startMX;
+      const dy = (ev.clientY - rect.top)  - startMY;
+      let nx = startX, ny = startY, nw = startW, nh = startH;
+      if (dir.includes('e')) nw = Math.max(minW, startW + dx);
+      if (dir.includes('s')) nh = Math.max(minH, startH + dy);
+      if (dir.includes('w')) { nw = Math.max(minW, startW - dx); nx = startX + (startW - nw); }
+      if (dir.includes('n')) { nh = Math.max(minH, startH - dy); ny = startY + (startH - nh); }
+      node.x = nx; node.y = ny; node.w = nw; node.h = nh;
+      node.el.style.left = nx + 'px';
+      node.el.style.top  = ny + 'px';
+      node.el.style.width = nw + 'px';
+      node.el.style.height = nh + 'px';
+      updateEdgesOf(node);
+    }
+    function onUp() {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    }
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
+  // ============ 编辑模式 ============
+  function enterEditMode(node) {
+    const el = node.el;
+    el.setAttribute('contenteditable', 'true');
+    el.style.cursor = 'text';
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    function onBlur() {
+      el.removeAttribute('contenteditable');
+      el.style.cursor = 'move';
+      node.text = el.textContent;
+      el.removeEventListener('blur', onBlur);
+    }
+    el.addEventListener('blur', onBlur);
+  }
+
+  // ============ 删除 ============
+  function deleteNode(node) {
+    edges = edges.filter(edge => {
+      if (edge.from === node || edge.to === node) {
+        edge.pathEl.remove();
+        return false;
+      }
+      return true;
+    });
+    node.el.remove();
+    nodes = nodes.filter(n => n !== node);
+    if (selectedNode === node) selectedNode = null;
+  }
+
+  // ============ 连线 ============
+  function getNodeCenter(node) {
+    return {
+      x: node.x + node.el.offsetWidth/2,
+      y: node.y + node.el.offsetHeight/2
+    };
+  }
+  function buildPath(x1, y1, x2, y2) {
+    const dx = Math.abs(x2 - x1);
+    const offset = Math.max(40, Math.min(150, dx * 0.5));
+    return `M ${x1} ${y1} C ${x1+offset} ${y1}, ${x2-offset} ${y2}, ${x2} ${y2}`;
+  }
+  function createEdge(fromNode, toNode, opts={}) {
+    const id = opts.id != null ? opts.id : ++edgeIdSeq;
+    if (id > edgeIdSeq) edgeIdSeq = id;
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('class', 'edge-line');
+    svgLayer.appendChild(path);
+    const edge = {id, from: fromNode, to: toNode, pathEl: path};
+    edges.push(edge);
+    updateEdge(edge);
+    return edge;
+  }
+  function updateEdge(edge) {
+    const a = getNodeCenter(edge.from);
+    const b = getNodeCenter(edge.to);
+    edge.pathEl.setAttribute('d', buildPath(a.x, a.y, b.x, b.y));
+  }
+  function updateEdgesOf(node) {
+    edges.forEach(edge => {
+      if (edge.from === node || edge.to === node) updateEdge(edge);
+    });
+  }
+
+  // ============ 右键拖出新节点 / 连线 ============
+  function startLinkDrag(e, sourceNode) {
+    const rect = container.getBoundingClientRect();
+    const center = getNodeCenter(sourceNode);
+
+    sourceNode.el.classList.add('linking');
+    document.body.classList.add('linking-mode');
+
+    const tempPath = document.createElementNS(SVG_NS, 'path');
+    tempPath.setAttribute('class', 'edge-line temp');
+    svgLayer.appendChild(tempPath);
+
+    let lastDropTarget = null;
+
+    function findTargetUnder(clientX, clientY) {
+      const stack = document.elementsFromPoint(clientX, clientY);
+      for (const elx of stack) {
+        const nodeEl = elx.closest && elx.closest('.node');
+        if (nodeEl) {
+          const tid = parseInt(nodeEl.dataset.id, 10);
+          const n = nodes.find(nn => nn.id === tid);
+          if (n && n !== sourceNode) return n;
+        }
+      }
+      return null;
+    }
+
+    function onMove(ev) {
+      const cx = ev.clientX - rect.left;
+      const cy = ev.clientY - rect.top;
+      tempPath.setAttribute('d', buildPath(center.x, center.y, cx, cy));
+
+      const target = findTargetUnder(ev.clientX, ev.clientY);
+      if (target !== lastDropTarget) {
+        if (lastDropTarget) lastDropTarget.el.classList.remove('drop-target');
+        if (target) target.el.classList.add('drop-target');
+        lastDropTarget = target;
+      }
+    }
+
+    function onUp(ev) {
+      if (ev.button !== 2) return;
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      tempPath.remove();
+      sourceNode.el.classList.remove('linking');
+      document.body.classList.remove('linking-mode');
+      if (lastDropTarget) lastDropTarget.el.classList.remove('drop-target');
+
+      const cx = ev.clientX - rect.left;
+      const cy = ev.clientY - rect.top;
+      const dist = Math.hypot(cx - center.x, cy - center.y);
+      if (dist < 30) return;
+
+      const targetNode = findTargetUnder(ev.clientX, ev.clientY);
+      if (targetNode && targetNode !== sourceNode) {
+        const exists = edges.some(eg =>
+          (eg.from === sourceNode && eg.to === targetNode) ||
+          (eg.from === targetNode && eg.to === sourceNode)
+        );
+        if (!exists) createEdge(sourceNode, targetNode);
+      } else {
+        const newNode = createNode(cx, cy, '新节点');
+        createEdge(sourceNode, newNode);
+        selectNode(newNode);
+      }
+    }
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
+  // ============ 全局快捷键 ============
+  document.addEventListener('keydown', e => {
+    const ae = document.activeElement;
+    const editing = ae && ae.getAttribute && ae.getAttribute('contenteditable') === 'true';
+
+    if (e.code === 'Space' && !editing) {
+      e.preventDefault();
+      const node = createNode(mousePos.x, mousePos.y);
+      selectNode(node);
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !editing && selectedNode) {
+      e.preventDefault();
+      deleteNode(selectedNode);
+    }
+    if (e.key === 'Escape') {
+      if (editing && ae) ae.blur();
+      else clearSelection();
+    }
+    // Ctrl/Cmd + S 快捷保存
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveToFile();
+    }
+  });
+
+  container.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    if (e.target === container || e.target === svgLayer || e.target === nodeLayer) {
+      clearSelection();
+    }
+  });
+
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' && e.target === document.body) e.preventDefault();
+  });
+
+  // ============ 保存 / 加载 / 清空 ============
+  function serialize() {
+    return {
+      version: 2,
+      savedAt: new Date().toISOString(),
+      nodes: nodes.map(n => ({
+        id: n.id,
+        x: n.x, y: n.y,
+        w: n.el.offsetWidth,
+        h: n.el.offsetHeight,
+        text: n.el.textContent
+      })),
+      edges: edges.map(eg => ({
+        id: eg.id, from: eg.from.id, to: eg.to.id
+      }))
+    };
+  }
+
+  function saveToFile() {
+    const data = serialize();
+    const json = JSON.stringify(data, null, 2);
+    const blob = new Blob([json], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const ts = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const fname = `mind-canvas-${ts.getFullYear()}${pad(ts.getMonth()+1)}${pad(ts.getDate())}-${pad(ts.getHours())}${pad(ts.getMinutes())}${pad(ts.getSeconds())}.json`;
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('已保存：' + fname);
+  }
+
+  function clearAll() {
+    edges.forEach(eg => eg.pathEl.remove());
+    nodes.forEach(n => n.el.remove());
+    edges = [];
+    nodes = [];
+    selectedNode = null;
+    nodeIdSeq = 0;
+    edgeIdSeq = 0;
+  }
+
+  function loadFromData(data) {
+    if (!data || !Array.isArray(data.nodes)) {
+      showToast('文件格式不正确');
+      return;
+    }
+    clearAll();
+    const idMap = new Map();
+    data.nodes.forEach(nd => {
+      const node = createNode(nd.x, nd.y, nd.text || '', {
+        id: nd.id, w: nd.w, h: nd.h, absolute: true
+      });
+      idMap.set(nd.id, node);
+    });
+    if (Array.isArray(data.edges)) {
+      data.edges.forEach(eg => {
+        const a = idMap.get(eg.from);
+        const b = idMap.get(eg.to);
+        if (a && b) createEdge(a, b, {id: eg.id});
+      });
+    }
+    showToast('已加载 ' + data.nodes.length + ' 个节点');
+  }
+
+  document.getElementById('btn-save').addEventListener('click', saveToFile);
+
+  const fileInput = document.getElementById('file-input');
+  document.getElementById('btn-load').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const data = JSON.parse(ev.target.result);
+        loadFromData(data);
+      } catch (err) {
+        showToast('解析失败：' + err.message);
+      }
+    };
+    reader.readAsText(file);
+    fileInput.value = '';
+  });
+
+  document.getElementById('btn-clear').addEventListener('click', () => {
+    if (nodes.length === 0) return;
+    if (confirm('确定清空整个画布吗？此操作无法撤销。')) {
+      clearAll();
+      showToast('画布已清空');
+    }
+  });
+
+  // 初始示例
+  const first = createNode(window.innerWidth/2, window.innerHeight/2 - 40, '中心主题');
+  selectNode(first);
+
+})();
+</script>
+
+</body>
+</html>
